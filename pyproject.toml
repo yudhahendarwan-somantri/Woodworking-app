@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = ["fastapi", "uvicorn", "sqlalchemy>=2", "alembic", "pydantic>=2", "reportlab", "openpyxl", "ortools"]
 
 [project.optional-dependencies]
-dev = ["pytest", "httpx", "ruff"]
+dev = ["pytest", "httpx", "ruff", "playwright"]
 
 [tool.setuptools.packages.find]
 include = ["woodcraft*"]
@@ -21,4 +21,8 @@ line-length = 110
 woodcraft = "woodcraft.api:main"
 
 [tool.setuptools.package-data]
-woodcraft = ["migrations/*", "migrations/versions/*"]
+woodcraft = ["migrations/*", "migrations/versions/*", "static/**/*"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"

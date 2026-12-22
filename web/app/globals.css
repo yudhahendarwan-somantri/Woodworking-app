@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #1f2a30;
+  --color-mute: #5f6c74;
+  --color-line: #d9dfe2;
+  --color-bench: #f3f5f6;
+  --color-wood: #ead9bf;
+  --color-woodline: #8a6a3d;
+  --color-offcut: #ddebdd;
+  --color-pick: #1f6f8b;
+  --color-ok: #2f7a4d;
+  --color-warn: #9a6400;
+  --color-bad: #b3372f;
+}
+
+body { background: var(--color-bench); color: var(--color-ink); font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--color-pick); outline-offset: 1px; }

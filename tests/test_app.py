@@ -45,7 +45,7 @@ def test_revision_keeps_the_old_version(app):
     assert again["components"] == r1["components"] and again["cutting"] == r1["cutting"]
     diff = app.get(f"/api/versions/{r1['id']}/compare/{r2['id']}").json()
     assert diff["params"]["height"] == {"before": 1800, "after": 2000}
-    assert diff["components"]["P001"]["after"]["cut_length"] == 2000
+    assert diff["components"]["Panel samping"]["after"]["cut_length"] == 2000
     assert diff["assembly_affected"]
 
 
@@ -111,3 +111,32 @@ def test_documents_match_the_version(app):
         (c["code"], c["quantity"], c["cut_length"], c["cut_width"]) for c in v["components"]]
     assert wb["RAB"]["B9"].value == "=SUM(B2:B6)+B8"
     assert app.get(f"/api/versions/{v['id']}/documents/pdf").content.startswith(b"%PDF")
+
+
+def test_preview_matches_saved_version(app):
+    r = app.post("/api/preview", json={"params": PARAMS, "materials": app.roles}).json()
+    v = make(app)
+    pick = ("code", "quantity", "cut_length", "cut_width", "boxes")
+    assert [{k: c[k] for k in pick} for c in r["components"]] == [{k: c[k] for k in pick} for c in v["components"]]
+    assert [c["status"] for c in r["checks"]] == [c["status"] for c in v["checks"]]
+
+
+def test_reprice_updates_drafts_only(app):
+    v = make(app)
+    key = f"material:{app.roles['carcass']}"
+    n = int(next(b for b in v["bom"] if b["item_key"] == key)["quantity"])
+    price = {"item_key": key, "amount": 1000, "source": "uji", "day": "2026-01-01", "basis": "estimated"}
+    app.post("/api/prices", json=price)
+    v = app.post(f"/api/versions/{v['id']}/reprice").json()
+    assert v["cost"]["goods"] == v["cost"]["total"] == 1000 * n
+    assert approve(app, v).status_code == 200
+    app.post("/api/prices", json=price | {"amount": 9999, "day": "2026-02-01"})
+    assert app.post(f"/api/versions/{v['id']}/reprice").status_code == 409
+    assert app.get(f"/api/versions/{v['id']}").json()["cost"]["total"] == 1000 * n
+
+
+def test_writes_from_other_sites_are_refused(app):
+    r = app.post("/api/materials/starter", headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    assert app.post("/api/materials/starter", headers={"origin": "http://testserver"}).json()["added"] == 9
+    assert app.post("/api/materials/starter").json()["added"] == 0

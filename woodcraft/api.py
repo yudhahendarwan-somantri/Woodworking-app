@@ -1,14 +1,18 @@
 """API HTTP untuk satu pengguna di laptopnya sendiri. Tanpa login, jadi hanya boleh mendengarkan di 127.0.0.1."""
 from __future__ import annotations
 
+import sys
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +29,10 @@ def session(request: Request):
 
 #: scope="function": transaksi di-commit sebelum jawaban dikirim, jadi galat commit tetap terlihat.
 S = Annotated[Session, Depends(session, scope="function")]
+
+
+#: Hasil `npm run build` di folder web/, ikut disimpan di repo supaya laptop tidak perlu Node.
+WEB = Path(__file__).parent / "static"
 
 
 class In(BaseModel):
@@ -55,6 +63,17 @@ class MaterialIn(In):
         return self
 
 
+def _ply(t: float) -> dict:
+    return {"name": f"Multipleks {t:g} mm", "category": "Multipleks", "nominal_thickness": t, "e_modulus": 5500}
+
+
+STARTER = [*(_ply(t) for t in (18, 15, 12, 9, 6, 3)),
+           {"name": "MDF 18 mm", "category": "MDF", "nominal_thickness": 18, "has_grain": False},
+           {"name": "Blockboard 18 mm", "category": "Blockboard", "nominal_thickness": 18},
+           {"name": "Panel WPC 2900 × 160 × 12 mm", "category": "WPC", "form": "strip", "nominal_thickness": 12,
+            "stock_length": 2900, "stock_width": 160, "cover_width": 150}]
+
+
 class PriceIn(In):
     item_key: str = Field(min_length=1)
     amount: int = Field(gt=0, description="Rupiah per satuan beli")
@@ -76,6 +95,12 @@ class VersionIn(In):
     note: str = ""
 
 
+class PreviewIn(In):
+    params: dict
+    materials: dict[str, str]
+    trim: float = Field(10, ge=0, le=100)
+
+
 class ApproveIn(In):
     acknowledged: list[str] = []
 
@@ -86,8 +111,7 @@ def _row(r, *skip) -> dict:
 
 def _version(v: db.VersionRow, full: bool = True) -> dict:
     out = _row(v)
-    out["cost_total"] = sum(b.total or 0 for b in v.bom)
-    out["missing_prices"] = [b.item_key for b in v.bom if b.total is None]
+    out["cost"] = service.cost_summary(v)
     if full:
         codes = {c.id: c.code for c in v.components}
         out["components"] = [_row(c, "version_id") for c in v.components]
@@ -112,6 +136,14 @@ def create_app(path: Path | str | None = None) -> FastAPI:
     app = FastAPI(title="Woodcraft Studio", version=__version__, lifespan=lifespan)
     # Menolak situs lain yang mencoba menjangkau server lokal lewat DNS rebinding.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+
+    @app.middleware("http")
+    async def same_origin(request: Request, call_next):
+        # Tanpa login, halaman web lain tidak boleh bisa menulis ke server ini lewat browser pengguna.
+        origin = request.headers.get("origin")
+        if request.method not in ("GET", "HEAD") and origin and urlsplit(origin).netloc != request.headers.get("host"):
+            return JSONResponse({"detail": "Asal permintaan ditolak"}, 403)
+        return await call_next(request)
 
     for kind, code in ((service.DesignError, 422), (service.CuttingError, 422), (service.RuleError, 409)):
         app.add_exception_handler(kind, lambda _, e, code=code: JSONResponse({"detail": str(e)}, code))
@@ -153,6 +185,14 @@ def create_app(path: Path | str | None = None) -> FastAPI:
     def archive_material(id_: str, s: S):
         get(s, db.MaterialRow, id_).archived = True
 
+    @app.post("/api/materials/starter", status_code=201)
+    def starter_materials(s: S):
+        """Daftar awal ukuran umum. Tebalnya nominal dan kekakuannya asumsi; harga sengaja tidak diisi."""
+        have = set(s.scalars(select(db.MaterialRow.name)))
+        rows = [db.MaterialRow(**MaterialIn(**m).model_dump()) for m in STARTER if m["name"] not in have]
+        s.add_all(rows)
+        return {"added": len(rows)}
+
     @app.get("/api/prices")
     def prices(s: S, item_key: str | None = None):
         q = select(db.PriceRow).order_by(db.PriceRow.day.desc())
@@ -181,6 +221,22 @@ def create_app(path: Path | str | None = None) -> FastAPI:
     def archive_project(id_: str, s: S):
         get(s, db.ProjectRow, id_).archived = True
 
+    @app.put("/api/projects/{id_}")
+    def edit_project(id_: str, body: ProjectIn, s: S):
+        p = get(s, db.ProjectRow, id_)
+        p.name, p.budget = body.name, body.budget
+        s.flush()
+        return _row(p)
+
+    @app.post("/api/preview")
+    def preview(body: PreviewIn, s: S):
+        design, checks = service.preview(s, body.params, body.materials, body.trim)
+        return {"width": design.width, "height": design.height, "depth": design.depth,
+                "checks": [asdict(c) for c in checks],
+                "components": [asdict(c) | {"material": c.material.name, "quantity": c.quantity,
+                                            "thickness": c.thickness, "cut_length": c.cut_length,
+                                            "cut_width": c.cut_width} for c in design.components]}
+
     @app.post("/api/projects/{id_}/versions", status_code=201)
     def add_version(id_: str, body: VersionIn, s: S):
         return _version(service.create_version(s, get(s, db.ProjectRow, id_), body.params, body.materials,
@@ -193,6 +249,10 @@ def create_app(path: Path | str | None = None) -> FastAPI:
     @app.post("/api/versions/{id_}/approve")
     def approve(id_: str, body: ApproveIn, s: S):
         return _version(service.approve(s, get(s, db.VersionRow, id_), body.acknowledged))
+
+    @app.post("/api/versions/{id_}/reprice")
+    def reprice(id_: str, s: S):
+        return _version(service.reprice(s, get(s, db.VersionRow, id_)))
 
     @app.get("/api/versions/{a}/compare/{b}")
     def compare(a: str, b: str, s: S):
@@ -207,11 +267,27 @@ def create_app(path: Path | str | None = None) -> FastAPI:
                 "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[kind]
         return Response(d.content, media_type=mime,
                         headers={"Content-Disposition": f'attachment; filename="{d.filename}"'})
+
+    if WEB.is_dir():
+        app.mount("/", StaticFiles(directory=WEB, html=True))
     return app
 
 
 def main():
+    import socket
+    import threading
+    import webbrowser
+
     import uvicorn
+    url, show = "http://127.0.0.1:8321", "--no-browser" not in sys.argv
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", 8321)) == 0:
+            print(f"Woodcraft Studio atau aplikasi lain sudah berjalan di {url}")
+            if show:
+                webbrowser.open(url)
+            return
+    if show:
+        threading.Timer(1.5, webbrowser.open, [url]).start()
     uvicorn.run(create_app(), host="127.0.0.1", port=8321)
 
 

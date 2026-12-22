@@ -3,15 +3,13 @@
 Aplikasi perencanaan woodworking untuk pemakaian pribadi di laptop: parameter furnitur masuk, lalu keluar ukuran
 komponen, pemeriksaan teknik, BOM, pola potong, dan paket PDF/Excel. Data disimpan di satu file SQLite.
 
-Status: mesin hitung, API, dan dokumen sudah ada. Antarmuka web belum.
+## Menjalankan di Mac
 
-## Menjalankan
+Klik dua kali `Woodcraft Studio.command`. Browser terbuka sendiri. Tutup jendela Terminal untuk menghentikannya.
+Pemakaian pertama perlu internet: skrip memasang [uv](https://docs.astral.sh/uv/) setelah bertanya, lalu Python dan
+pustakanya. Bila macOS menolak membuka berkas itu, izinkan lewat Pengaturan Sistem, Privasi & Keamanan.
 
-```
-python -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/woodcraft        # http://127.0.0.1:8321/docs
-.venv/bin/python -m pytest
-```
+Di sistem lain: `uv run woodcraft`, lalu buka http://127.0.0.1:8321.
 
 Data ada di `~/WoodcraftStudio/woodcraft.db`; ganti lokasinya lewat variabel `WOODCRAFT_DB`. Untuk mencadangkan,
 tutup aplikasi lalu salin file itu.
@@ -26,6 +24,7 @@ Server tidak punya login dan hanya mendengarkan di 127.0.0.1. Jangan membukanya 
 | `woodcraft/service.py` | Versi desain, persetujuan, perbandingan revisi. |
 | `woodcraft/api.py`, `db.py`, `migrations` | API HTTP dan skema data. |
 | `woodcraft/documents` | PDF dan Excel. |
+| `web` | Sumber tampilan (Next.js, Three.js). Hasil build-nya ada di `woodcraft/static`. |
 
 ## Aturan yang dijaga tes
 
@@ -34,3 +33,14 @@ Server tidak punya login dan hanya mendengarkan di 127.0.0.1. Jangan membukanya 
 - Label "terbukti minimum" hanya muncul bila jumlah lembar sama dengan batas bawah atau dibuktikan oleh solver.
 - Versi yang disetujui dikunci oleh trigger database, termasuk PDF dan Excel-nya.
 - Harga yang kosong dilaporkan kosong, tidak ditebak.
+
+## Mengembangkan
+
+```
+uv sync --extra dev && uv run pytest
+uv run woodcraft --no-browser      # API di port 8321
+cd web && npm ci && npm run dev    # tampilan di port 3000
+npm run build                      # wajib setelah mengubah web/, lalu commit woodcraft/static
+```
+
+Tes browser memakai Chromium milik Playwright: `uv run playwright install chromium`. Tanpa itu, tesnya dilewati.

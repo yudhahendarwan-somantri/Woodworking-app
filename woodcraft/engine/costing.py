@@ -127,7 +127,7 @@ def bill_of_materials(design: Design, plan: CuttingPlan) -> list[BomLine]:
     for (key, name, t, bt), comps in banding.items():
         metres = Decimal(str(sum(c.banding_mm for c in comps))) / 1000 * BANDING_ALLOWANCE
         lines.append(BomLine(f"banding:{key}:{bt:g}", "Edge banding",
-                             f"Edge banding {bt:g} mm untuk {name} (tebal {t:g} mm)",
+                             f"Edge banding {bt:g} mm untuk {name} (tebal {t:g} mm)".replace(".", ","),
                              metres.quantize(Decimal("0.1")), "m", tuple(c.code for c in comps),
                              Basis.CALCULATED, waste_included=True))
     hw = defaultdict(list)
@@ -143,18 +143,28 @@ def bill_of_materials(design: Design, plan: CuttingPlan) -> list[BomLine]:
     return lines
 
 
+def packs(quantity: Decimal, price: Price | None) -> int:
+    return math.ceil(quantity / (price.pack_size if price else 1))
+
+
+def totals(goods: Decimal, other: OtherCosts) -> tuple[Decimal, Decimal]:
+    """(cadangan, total)."""
+    base = goods + other.labor + other.transport + other.cutting_service + other.installation
+    contingency = rupiah(base * other.contingency_percent / 100)
+    return contingency, rupiah(base + contingency)
+
+
 def cost_report(bom: list[BomLine], prices: dict[str, Price], other: OtherCosts | None = None) -> CostReport:
     other = other or OtherCosts()
     lines, missing, goods = [], [], Decimal(0)
     for b in bom:
         p = prices.get(b.key)
-        packs = math.ceil(b.quantity / (p.pack_size if p else 1))
-        total = rupiah(p.amount * packs) if p else None
+        count = packs(b.quantity, p)
+        total = rupiah(p.amount * count) if p else None
         if p is None:
             missing.append(b.key)
         else:
             goods += total
-        lines.append(CostLine(b, packs, p, total))
-    base = goods + other.labor + other.transport + other.cutting_service + other.installation
-    contingency = rupiah(base * other.contingency_percent / 100)
-    return CostReport(lines, other, goods, contingency, rupiah(base + contingency), missing)
+        lines.append(CostLine(b, count, p, total))
+    contingency, total = totals(goods, other)
+    return CostReport(lines, other, goods, contingency, total, missing)

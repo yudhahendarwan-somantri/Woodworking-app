@@ -19,6 +19,10 @@ from .engine.model import Design, DesignError, Material, Status
 PARAMS = TypeAdapter(templates.FurnitureParams)
 
 
+ROLE_TEXT = {"carcass": "badan", "back": "panel belakang", "front": "pintu dan muka laci", "drawer": "kotak laci",
+             "wpc": "bilah WPC"}
+
+
 class RuleError(Exception):
     """Permintaan sah bentuknya, tetapi melanggar aturan alur kerja."""
 
@@ -70,15 +74,54 @@ def latest_prices(s: Session) -> dict[str, Price]:
     return {r.item_key: Price(Decimal(r.amount), r.source, r.day, PriceBasis(r.basis), r.pack_size) for r in rows}
 
 
-def create_version(s: Session, project: db.ProjectRow, params: dict, roles: dict[str, str], settings: Settings,
-                   note: str = "") -> db.VersionRow:
+def _inputs(s: Session, params: dict, roles: dict[str, str]):
     p = PARAMS.validate_python(params)
     materials = {}
     for role in templates.required_roles(p):
         row = s.get(db.MaterialRow, roles[role]) if role in roles else None
         if row is None:
-            raise DesignError(f"Material untuk {role} belum dipilih atau tidak ditemukan")
+            raise DesignError(f"Material untuk {ROLE_TEXT[role]} belum dipilih atau tidak ditemukan")
         materials[role] = material_from_row(row)
+    return p, materials
+
+
+def preview(s: Session, params: dict, roles: dict[str, str], trim: float) -> tuple[Design, list[validation.Check]]:
+    """Geometri dan pemeriksaan tanpa optimasi potong, cukup ringan untuk dipanggil setiap kali angka berubah."""
+    design = templates.build(*_inputs(s, params, roles))
+    return design, validation.validate(design, trim)
+
+
+def reprice(s: Session, v: db.VersionRow) -> db.VersionRow:
+    """Terapkan harga terbaru ke versi yang belum disetujui. Jumlah barang tidak berubah."""
+    if v.status == "PRODUCTION_READY":
+        raise RuleError(f"R{v.number} sudah disetujui, harganya terkunci. Buat versi baru.")
+    prices = latest_prices(s)
+    for b in v.bom:
+        p = prices.get(b.item_key)
+        b.buy_quantity = costing.packs(Decimal(b.quantity), p)
+        b.price = _price_json(p)
+        b.total = int(costing.rupiah(p.amount * b.buy_quantity)) if p else None
+    s.flush()
+    return v
+
+
+def _price_json(p: Price | None) -> dict | None:
+    return p and {"amount": int(p.amount), "source": p.source, "day": p.day.isoformat(), "basis": p.basis,
+                  "pack_size": p.pack_size}
+
+
+def cost_summary(v: db.VersionRow) -> dict:
+    """Total dari baris tersimpan, memakai rumus yang sama dengan RAB."""
+    o = Settings(**v.settings).other_costs()
+    goods = Decimal(sum(b.total or 0 for b in v.bom))
+    contingency, total = costing.totals(goods, o)
+    return {"goods": int(goods), "contingency": int(contingency), "total": int(total),
+            "missing": [b.item_key for b in v.bom if b.total is None]}
+
+
+def create_version(s: Session, project: db.ProjectRow, params: dict, roles: dict[str, str], settings: Settings,
+                   note: str = "") -> db.VersionRow:
+    p, materials = _inputs(s, params, roles)
     r = calculate(p, materials, settings, latest_prices(s))
 
     failed = any(c.status is Status.FAIL for c in r.checks)
@@ -112,8 +155,7 @@ def _store(s: Session, v: db.VersionRow, r: Result) -> None:
         s.add(db.BomRow(version_id=v.id, position=i, item_key=b.key, category=b.category, name=b.name,
                         quantity=str(b.quantity), unit=b.unit, basis=b.basis, sources=list(b.sources),
                         buy_quantity=ln.buy_quantity, total=int(ln.total) if ln.total is not None else None,
-                        price={"amount": int(p.amount), "source": p.source, "day": p.day.isoformat(),
-                               "basis": p.basis, "pack_size": p.pack_size} if p else None))
+                        price=_price_json(p)))
 
     def pattern(job, no, places, cuts, offcuts):
         pat = db.PatternRow(id=db._id(), version_id=v.id, job_id=job.id, sheet_no=no, cuts=cuts, offcuts=offcuts)
@@ -194,7 +236,8 @@ def approve(s: Session, v: db.VersionRow, acknowledged: list[str]) -> db.Version
 def compare(a: db.VersionRow, b: db.VersionRow) -> dict:
     """Dampak revisi: apa yang harus dipotong, dibeli, atau dibaca ulang."""
     def parts(v):
-        return {c.code: {"name": c.name, "quantity": c.quantity, "cut_length": c.cut_length, "cut_width": c.cut_width,
+        # Dicocokkan lewat nama: kode bergeser bila ada komponen yang ditambah atau dihapus.
+        return {c.name: {"code": c.code, "quantity": c.quantity, "cut_length": c.cut_length, "cut_width": c.cut_width,
                          "thickness": c.thickness} for c in v.components}
 
     def items(v):

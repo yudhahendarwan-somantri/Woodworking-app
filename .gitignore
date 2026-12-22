@@ -5,3 +5,8 @@ out/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+node_modules/
+web/.next/
+web/out/
+web/next-env.d.ts
+*.tsbuildinfo
