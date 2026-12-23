@@ -137,6 +137,16 @@ def create_version(s: Session, project: db.ProjectRow, params: dict, roles: dict
     return v
 
 
+def export_sheet(no: int, placements, cuts, offcuts) -> dict:
+    """Bentuk JSON satu lembar, dipakai oleh database dan API."""
+    return {"sheet_no": no, "placements": [asdict(p) for p in placements], "cuts": [asdict(c) for c in cuts],
+            "offcuts": [list(o) for o in offcuts]}
+
+
+def material_names(v: db.VersionRow) -> dict[str, str]:
+    return {m["key"]: m["name"] for m in v.materials.values()}
+
+
 def _store(s: Session, v: db.VersionRow, r: Result) -> None:
     ids = {}
     for c in r.design.components:
@@ -157,13 +167,14 @@ def _store(s: Session, v: db.VersionRow, r: Result) -> None:
                         buy_quantity=ln.buy_quantity, total=int(ln.total) if ln.total is not None else None,
                         price=_price_json(p)))
 
-    def pattern(job, no, places, cuts, offcuts):
-        pat = db.PatternRow(id=db._id(), version_id=v.id, job_id=job.id, sheet_no=no, cuts=cuts, offcuts=offcuts)
+    def pattern(job, no, *sheet):
+        d = export_sheet(no, *sheet)
+        places = d.pop("placements")
+        pat = db.PatternRow(id=db._id(), version_id=v.id, job_id=job.id, **d)
         s.add(pat)
         s.flush()
-        for n, (code, x, y, length, width, rot) in enumerate(places):
-            s.add(db.PlacementRow(version_id=v.id, pattern_id=pat.id, component_id=ids[code], position=n, x=x, y=y,
-                                  length=length, width=width, rotated=rot))
+        for n, p in enumerate(places):
+            s.add(db.PlacementRow(version_id=v.id, pattern_id=pat.id, component_id=ids[p.pop("code")], position=n, **p))
 
     for i, (key, ly) in enumerate(r.plan.sheets.items()):
         job = db.CuttingJobRow(id=db._id(), version_id=v.id, position=i, material_key=key, form="sheet",
@@ -172,8 +183,7 @@ def _store(s: Session, v: db.VersionRow, r: Result) -> None:
         s.add(job)
         s.flush()
         for no, sh in enumerate(ly.sheets, 1):
-            pattern(job, no, [(p.code, p.x, p.y, p.length, p.width, p.rotated) for p in sh.placements],
-                    [asdict(c) for c in sh.cuts], [list(o) for o in sh.offcuts])
+            pattern(job, no, sh.placements, sh.cuts, sh.offcuts)
     widths = {c.code: c.cut_width for c in r.design.components}
     for i, (key, bl) in enumerate(r.plan.bars.items(), len(r.plan.sheets)):
         job = db.CuttingJobRow(id=db._id(), version_id=v.id, position=i, material_key=key, form="strip",
@@ -182,11 +192,7 @@ def _store(s: Session, v: db.VersionRow, r: Result) -> None:
         s.add(job)
         s.flush()
         for no, bar in enumerate(bl.bars, 1):
-            places, x = [], 0.0
-            for code, ln in bar:
-                places.append((code, x, 0, ln, widths[code], False))
-                x += ln + bl.kerf
-            pattern(job, no, places, [], [[x, 0, bl.leftover(bar), 0]])
+            pattern(job, no, *bl.as_sheet(bar, widths))
 
 
 def replay(v: db.VersionRow) -> Result:

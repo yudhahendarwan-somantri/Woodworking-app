@@ -58,4 +58,9 @@ export function suggestMaterials(p: Params, chosen: Record<string, string>, all:
 
 export const mm = (v: number) => (Math.round(v * 10) / 10).toString().replace(".", ",");
 export const rupiah = (v: number) => `Rp ${Math.round(v).toLocaleString("id-ID")}`;
+/** Tanggal hari ini menurut jam laptop, bukan UTC. */
+export const today = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
 export const day = (iso: string) => new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });

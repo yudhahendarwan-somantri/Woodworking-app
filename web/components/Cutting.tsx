@@ -1,5 +1,5 @@
 "use client";
-import type { CuttingJob, Version } from "@/lib/api";
+import type { CuttingJob, Sheet, Version } from "@/lib/api";
 import { mm } from "@/lib/design";
 import { Table } from "./ui";
 
@@ -40,34 +40,41 @@ export default function Cutting({ v }: { v: Version }) {
 
 function Sheets({ j, v }: { j: CuttingJob; v: Version }) {
   const m = Object.values(v.materials).find((x) => x.key === j.material_key)!;
-  const L = m.stock_length, W = m.stock_width;
   return (
     <div className="grid gap-4 xl:grid-cols-2">
       {j.patterns.map((p) => (
         <figure key={p.id} className="rounded-lg border border-line bg-white p-3">
           <figcaption className="mb-2 font-medium">Lembar {p.sheet_no}</figcaption>
-          {/* Titik nol di kiri bawah, sama dengan PDF. */}
-          <svg viewBox={`-4 -4 ${L + 8} ${W + 8}`} role="img" aria-label={`Pola potong lembar ${p.sheet_no}`} className="w-full">
-            <rect width={L} height={W} fill="var(--color-bench)" stroke="var(--color-ink)" strokeWidth="4" />
-            {p.offcuts.map(([x, y, w, h], i) => (
-              <Piece key={i} x={x!} y={W - y! - h!} w={w!} h={h!} fill="var(--color-offcut)" lines={["Sisa", `${mm(w!)} × ${mm(h!)}`]} dashed />
-            ))}
-            {p.placements.map((q, i) => (
-              <Piece key={i} x={q.x} y={W - q.y - q.width} w={q.length} h={q.width} fill="var(--color-wood)" lines={[q.code, `${mm(q.length)} × ${mm(q.width)}`]} />
-            ))}
-          </svg>
-          <details className="mt-2">
-            <summary className="cursor-pointer text-mute">Urutan potong ({p.cuts.length} potongan)</summary>
-            <ol className="mt-2 columns-1 gap-6 pl-6 text-mute [list-style:decimal] sm:columns-2">
-              {p.cuts.map((c, i) => (
-                <li key={i}>{c.axis === "x" ? "Melintang di X" : "Memanjang di Y"} <span className="text-ink">{mm(c.position)}</span>, dari {mm(c.start)} sampai {mm(c.end)}</li>
-              ))}
-            </ol>
-            <p className="mt-2 text-xs text-mute">X dari kiri, Y dari bawah. Mata gergaji di sisi luar garis, menjauhi sudut nol.</p>
-          </details>
+          <SheetDrawing sheet={p} length={m.stock_length} width={m.stock_width} />
         </figure>
       ))}
     </div>
+  );
+}
+
+export function SheetDrawing({ sheet: p, length: L, width: W }: { sheet: Sheet; length: number; width: number }) {
+  return (
+    <>
+      {/* Titik nol di kiri bawah, sama dengan PDF. */}
+      <svg viewBox={`-4 -4 ${L + 8} ${W + 8}`} role="img" aria-label={`Pola potong lembar ${p.sheet_no}`} className="w-full">
+        <rect width={L} height={W} fill="var(--color-bench)" stroke="var(--color-ink)" strokeWidth="4" />
+        {p.offcuts.map(([x, y, w, h], i) => (
+          <Piece key={i} x={x!} y={W - y! - h!} w={w!} h={h!} fill="var(--color-offcut)" lines={["Sisa", `${mm(w!)} × ${mm(h!)}`]} dashed />
+        ))}
+        {p.placements.map((q, i) => (
+          <Piece key={i} x={q.x} y={W - q.y - q.width} w={q.length} h={q.width} fill="var(--color-wood)" lines={[q.code, `${mm(q.length)} × ${mm(q.width)}`]} />
+        ))}
+      </svg>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-mute">Urutan potong ({p.cuts.length} potongan)</summary>
+        <ol className="mt-2 columns-1 gap-6 pl-6 text-mute [list-style:decimal] sm:columns-2">
+          {p.cuts.map((c, i) => (
+            <li key={i}>{c.axis === "x" ? "Melintang di X" : "Memanjang di Y"} <span className="text-ink">{mm(c.position)}</span>, dari {mm(c.start)} sampai {mm(c.end)}</li>
+          ))}
+        </ol>
+        <p className="mt-2 text-xs text-mute">X dari kiri, Y dari bawah. Mata gergaji di sisi luar garis, menjauhi sudut nol.</p>
+      </details>
+    </>
   );
 }
 

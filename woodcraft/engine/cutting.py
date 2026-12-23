@@ -439,6 +439,14 @@ class BarLayout:
         used = sum(_u(length) for _, length in bar) + _u(self.kerf) * len(bar)
         return max(0, _u(self.stock_length) - used) / 10
 
+    def as_sheet(self, bar, widths: dict[str, float]) -> tuple[list[Placement], list[Cut], list]:
+        """Batang dalam bentuk yang sama dengan lembaran: potongan berjajar pada sumbu x."""
+        places, x = [], 0.0
+        for code, length in bar:
+            places.append(Placement(code, round(x, 1), 0, length, widths[code], False))
+            x += length + self.kerf
+        return places, [], [(round(x, 1), 0, self.leftover(bar), 0)]
+
 
 def optimize_bars(parts: list[tuple[str, float, int]], stock_length: float, kerf: float) -> BarLayout:
     """Best-fit decreasing. Parts = (kode, panjang, jumlah)."""

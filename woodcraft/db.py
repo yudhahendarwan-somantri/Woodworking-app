@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import uuid
+from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import ClassVar
@@ -205,6 +207,64 @@ class DocumentRow(_Child):
 
 
 
+class _ProjectChild(Row):
+    """Kejadian nyata menempel ke proyek, bukan ke versi, karena tidak ikut batal saat desain direvisi."""
+    __abstract__ = True
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+
+
+class PurchaseRow(_ProjectChild):
+    __tablename__ = "purchases"
+    item_key: Mapped[str]
+    category: Mapped[str]
+    name: Mapped[str]
+    unit: Mapped[str]
+    packs: Mapped[int]
+    pack_size: Mapped[int]
+    pack_price: Mapped[int]
+    source: Mapped[str]
+    day: Mapped[date]
+
+
+class ExpenseRow(_ProjectChild):
+    __tablename__ = "expenses"
+    category: Mapped[str]
+    amount: Mapped[int]
+    note: Mapped[str] = mapped_column(default="")
+    day: Mapped[date]
+
+
+class TaskRow(_ProjectChild):
+    __tablename__ = "tasks"
+    position: Mapped[int]
+    name: Mapped[str]
+    done_at: Mapped[datetime | None]
+    estimated_hours: Mapped[float | None]
+    actual_hours: Mapped[float | None]
+    note: Mapped[str] = mapped_column(default="")
+
+
+class CutRow(_ProjectChild):
+    """Satu lembar atau batang yang sudah dipotong, beserta panel yang dihasilkannya."""
+    __tablename__ = "sheet_cuts"
+    __table_args__ = (UniqueConstraint("version_id", "material_key", "sheet_no"),)
+    version_id: Mapped[str] = mapped_column(ForeignKey("design_versions.id"))
+    material_key: Mapped[str]
+    sheet_no: Mapped[int]
+    pieces: Mapped[list]
+
+
+class CutPlanRow(Row):
+    """Pola potong sisa pekerjaan, dibekukan saat lembar pertamanya dipotong."""
+    __tablename__ = "remaining_plans"
+    version_id: Mapped[str] = mapped_column(ForeignKey("design_versions.id"), unique=True)
+    plan: Mapped[list]
+
+
+def as_dict(r: Base, *skip: str) -> dict:
+    return {a.key: getattr(r, a.key) for a in r.__mapper__.column_attrs if a.key not in skip}
+
+
 def default_path() -> Path:
     return Path(os.environ.get("WOODCRAFT_DB", Path.home() / "WoodcraftStudio" / "woodcraft.db"))
 
@@ -221,8 +281,25 @@ def open_engine(path: Path | str) -> Engine:
 def migrate(path: Path | str) -> None:
     from alembic import command
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     cfg = Config()
     cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
     cfg.attributes["db_path"] = str(path)
+    _backup_if_outdated(Path(path), ScriptDirectory.from_config(cfg).get_current_head())
     command.upgrade(cfg, "head")
+
+
+def _backup_if_outdated(path: Path, head: str) -> None:
+    """Salin database sebelum skemanya diubah, supaya pembaruan yang gagal tidak menghilangkan data."""
+    if not path.exists():
+        return
+    with closing(sqlite3.connect(path)) as src:
+        if not src.execute("SELECT 1 FROM sqlite_master WHERE name = 'alembic_version'").fetchone():
+            return
+        now = src.execute("SELECT version_num FROM alembic_version").fetchone()
+        if not now or now[0] == head:
+            return
+        target = path.with_name(f"{path.stem}-cadangan-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
+        with closing(sqlite3.connect(target)) as dst:
+            src.backup(dst)

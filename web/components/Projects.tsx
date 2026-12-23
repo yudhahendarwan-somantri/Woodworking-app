@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, type Params, type Project } from "@/lib/api";
-import { day, mm, newParams, rupiah, TEMPLATES } from "@/lib/design";
+import { mm, newParams, rupiah, TEMPLATES } from "@/lib/design";
 import { Button, Dialog, Field, input, Notice, Num, Pick, useAction, VersionBadge } from "./ui";
 
 export default function Projects() {
@@ -37,7 +37,7 @@ export default function Projects() {
                     {v.cost.missing.length ? `${v.cost.missing.length} harga belum diisi` : rupiah(v.cost.total)}
                     {p.budget ? ` dari ${rupiah(p.budget)}` : ""}
                   </span>
-                  <span className="text-mute">{day(v.created_at)}</span>
+                  <span className="text-mute">{p.tasks_done} dari {p.tasks_total} tahap</span>
                 </>
               ) : <span className="text-mute">Belum ada revisi tersimpan</span>}
               <Button kind="quiet" onClick={() => confirm(`Arsipkan "${p.name}"? Datanya tetap tersimpan.`)

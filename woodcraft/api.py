@@ -14,11 +14,11 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from . import __version__, db, service
+from . import __version__, db, progress, service
 from .engine import cutting
 
 
@@ -105,8 +105,41 @@ class ApproveIn(In):
     acknowledged: list[str] = []
 
 
-def _row(r, *skip) -> dict:
-    return {a.key: getattr(r, a.key) for a in r.__mapper__.column_attrs if a.key not in skip}
+class PurchaseIn(In):
+    item_key: str
+    packs: int = Field(ge=1)
+    pack_size: int = Field(1, ge=1)
+    pack_price: int = Field(ge=0)
+    source: str = Field(min_length=1)
+    day: date
+    save_price: bool = True
+
+
+class ExpenseIn(In):
+    category: Literal["labor", "transport", "cutting_service", "installation", "other"]
+    amount: int = Field(gt=0)
+    note: str = Field("", max_length=300)
+    day: date
+
+
+class TaskIn(In):
+    name: str = Field(min_length=1, max_length=120)
+    done: bool = False
+    estimated_hours: float | None = Field(None, ge=0, le=10000)
+    actual_hours: float | None = Field(None, ge=0, le=10000)
+    note: str = Field("", max_length=2000)
+
+
+class OrderIn(In):
+    ids: list[str]
+
+
+class CutIn(In):
+    material_key: str
+    sheet_no: int
+
+
+_row = db.as_dict
 
 
 def _version(v: db.VersionRow, full: bool = True) -> dict:
@@ -208,13 +241,17 @@ def create_app(path: Path | str | None = None) -> FastAPI:
     @app.get("/api/projects")
     def projects(s: S):
         rows = s.scalars(select(db.ProjectRow).where(~db.ProjectRow.archived).order_by(db.ProjectRow.created_at.desc()))
-        return [_row(p) | {"versions": [_version(v, full=False) for v in p.versions]} for p in rows]
+        done = {pid: (n, d) for pid, n, d in s.execute(select(
+            db.TaskRow.project_id, func.count(), func.count(db.TaskRow.done_at)).group_by(db.TaskRow.project_id))}
+        return [_row(p) | {"tasks_total": done.get(p.id, (0, 0))[0], "tasks_done": done.get(p.id, (0, 0))[1],
+                           "versions": [_version(v, full=False) for v in p.versions]} for p in rows]
 
     @app.post("/api/projects", status_code=201)
     def add_project(body: ProjectIn, s: S):
         p = db.ProjectRow(**body.model_dump())
         s.add(p)
         s.flush()
+        s.add_all(progress.default_tasks(p.id))
         return _row(p)
 
     @app.delete("/api/projects/{id_}", status_code=204)
@@ -267,6 +304,74 @@ def create_app(path: Path | str | None = None) -> FastAPI:
                 "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[kind]
         return Response(d.content, media_type=mime,
                         headers={"Content-Disposition": f'attachment; filename="{d.filename}"'})
+
+    @app.get("/api/versions/{id_}/execution")
+    def execution(id_: str, s: S):
+        return progress.overview(s, get(s, db.VersionRow, id_))
+
+    @app.post("/api/versions/{id_}/purchases", status_code=201)
+    def add_purchase(id_: str, body: PurchaseIn, s: S):
+        return _row(progress.buy(s, get(s, db.VersionRow, id_), **body.model_dump()))
+
+    @app.delete("/api/purchases/{id_}", status_code=204)
+    def delete_purchase(id_: str, s: S):
+        s.delete(get(s, db.PurchaseRow, id_))
+
+    @app.post("/api/projects/{id_}/expenses", status_code=201)
+    def add_expense(id_: str, body: ExpenseIn, s: S):
+        e = db.ExpenseRow(project_id=get(s, db.ProjectRow, id_).id, **body.model_dump())
+        s.add(e)
+        s.flush()
+        return _row(e)
+
+    @app.delete("/api/expenses/{id_}", status_code=204)
+    def delete_expense(id_: str, s: S):
+        s.delete(get(s, db.ExpenseRow, id_))
+
+    def tasks_of(s, project_id):
+        return list(s.scalars(select(db.TaskRow).where(db.TaskRow.project_id == project_id)
+                              .order_by(db.TaskRow.position)))
+
+    def fill(t: db.TaskRow, body: TaskIn):
+        t.name, t.note = body.name, body.note
+        t.estimated_hours, t.actual_hours = body.estimated_hours, body.actual_hours
+        t.done_at = (t.done_at or db._now()) if body.done else None
+
+    @app.post("/api/projects/{id_}/tasks", status_code=201)
+    def add_task(id_: str, body: TaskIn, s: S):
+        t = db.TaskRow(project_id=get(s, db.ProjectRow, id_).id,
+                       position=max((x.position for x in tasks_of(s, id_)), default=-1) + 1)
+        fill(t, body)
+        s.add(t)
+        s.flush()
+        return _row(t)
+
+    @app.put("/api/tasks/{id_}")
+    def edit_task(id_: str, body: TaskIn, s: S):
+        t = get(s, db.TaskRow, id_)
+        fill(t, body)
+        s.flush()
+        return _row(t)
+
+    @app.delete("/api/tasks/{id_}", status_code=204)
+    def delete_task(id_: str, s: S):
+        s.delete(get(s, db.TaskRow, id_))
+
+    @app.put("/api/projects/{id_}/tasks/order", status_code=204)
+    def order_tasks(id_: str, body: OrderIn, s: S):
+        rows = {t.id: t for t in tasks_of(s, id_)}
+        if sorted(body.ids) != sorted(rows):
+            raise HTTPException(409, "Daftar tahapan sudah berubah, muat ulang halaman")
+        for i, tid in enumerate(body.ids):
+            rows[tid].position = i
+
+    @app.post("/api/versions/{id_}/cuts", status_code=204)
+    def add_cut(id_: str, body: CutIn, s: S):
+        progress.mark_cut(s, get(s, db.VersionRow, id_), body.material_key, body.sheet_no)
+
+    @app.delete("/api/cuts/{id_}", status_code=204)
+    def delete_cut(id_: str, s: S):
+        progress.undo_cut(s, get(s, db.CutRow, id_))
 
     if WEB.is_dir():
         app.mount("/", StaticFiles(directory=WEB, html=True))

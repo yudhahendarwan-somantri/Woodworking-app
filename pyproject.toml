@@ -1,6 +1,6 @@
 [project]
 name = "woodcraft"
-version = "0.1.0"
+version = "0.3.0"
 requires-python = ">=3.12,<3.15"  # ortools belum punya paket untuk 3.15
 dependencies = ["fastapi", "uvicorn", "sqlalchemy>=2", "alembic", "pydantic>=2", "reportlab", "openpyxl", "ortools"]
 

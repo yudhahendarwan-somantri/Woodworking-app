@@ -7,10 +7,12 @@ import Bom from "./Bom";
 import Cutting from "./Cutting";
 import ParamsForm, { type Draft } from "./ParamsForm";
 import Revisions, { VersionPicker } from "./Revisions";
+import Shopping from "./Shopping";
 import { Button, CheckStatus, input, Notice, Table, Tick, useAction } from "./ui";
+import Work from "./Work";
 
 const Viewer3D = dynamic(() => import("./Viewer3D"), { ssr: false });
-const TABS = [["design", "Desain"], ["cutting", "Pola potong"], ["bom", "BOM dan biaya"], ["revisions", "Persetujuan dan revisi"]] as const;
+const TABS = [["design", "Desain"], ["cutting", "Pola potong"], ["bom", "BOM dan biaya"], ["revisions", "Persetujuan dan revisi"], ["shopping", "Belanja"], ["work", "Pengerjaan"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 const draftOf = (v: Version, all: Material[]): Draft => {
@@ -94,6 +96,8 @@ export default function Workspace({ id }: { id: string }) {
           {dirty && <p className="mb-4 text-warn">Halaman ini menampilkan R{version.number}. Perubahan desain Anda baru dihitung setelah disimpan.</p>}
           {tab === "cutting" && <Cutting v={version} />}
           {tab === "bom" && <Bom v={version} budget={project.budget} onChange={update} />}
+          {tab === "shopping" && <Shopping key={version.id} v={version} project={id} budget={project.budget} />}
+          {tab === "work" && <Work key={version.id} v={version} project={id} />}
           {tab === "revisions" && <Revisions v={version} all={project.versions} onChange={update} />}
         </div>
       )}

@@ -55,7 +55,7 @@ export interface Cut { axis: "x" | "y"; position: number; start: number; end: nu
 export interface CuttingJob {
   id: string; material_key: string; form: "sheet" | "strip"; kerf: number; trim: number;
   quality: "FEASIBLE" | "BEST_FOUND" | "OPTIMAL"; utilization: number | null; scrap_percent: number | null;
-  patterns: { id: string; sheet_no: number; cuts: Cut[]; offcuts: number[][]; placements: Placement[] }[];
+  patterns: (Sheet & { id: string })[];
 }
 export interface VersionSummary {
   id: string; number: number; status: VersionStatus; note: string; created_at: string; approved_at: string | null;
@@ -66,7 +66,30 @@ export interface Version extends VersionSummary {
   components: Part[]; checks: Check[]; bom: BomItem[]; cutting: CuttingJob[];
   documents: { kind: "pdf" | "xlsx"; filename: string }[];
 }
-export interface Project { id: string; name: string; budget: number | null; versions: VersionSummary[] }
+export interface Project {
+  id: string; name: string; budget: number | null; versions: VersionSummary[]; tasks_total: number; tasks_done: number;
+}
+
+export interface Sheet { sheet_no: number; cuts: Cut[]; offcuts: number[][]; placements: Placement[] }
+export interface ShoppingLine {
+  item_key: string; category: string; name: string; unit: string; need: string; bought: string; missing: string;
+  extra: string; price: BomItem["price"];
+}
+export interface Purchase {
+  id: string; item_key: string; name: string; unit: string; packs: number; pack_size: number; pack_price: number;
+  source: string; day: string;
+}
+export type ExpenseKind = "labor" | "transport" | "cutting_service" | "installation" | "other";
+export interface Expense { id: string; category: ExpenseKind; amount: number; note: string; day: string }
+export interface TaskInput { name: string; done: boolean; estimated_hours: number | null; actual_hours: number | null; note: string }
+export interface Task extends Omit<TaskInput, "done"> { id: string; done_at: string | null }
+export interface Execution {
+  shopping: ShoppingLine[]; purchases: Purchase[]; expenses: Expense[]; tasks: Task[]; cut_blocked: string | null;
+  cost: { rows: { name: string; estimate: number; complete: boolean; actual: number }[]; estimate: number; actual: number; complete: boolean };
+  plan: { material_key: string; name: string; form: "sheet" | "strip"; sheets: (Sheet & { cut_id: string | null; cut_at: string | null })[] }[];
+  reused: { code: string; name: string; quantity: number; length: number; width: number }[];
+  unused: { material: string; name: string; length: number; width: number }[];
+}
 type Change<T> = Record<string, { before: T | null; after: T | null }>;
 export interface Comparison {
   params: Change<unknown>; assembly_affected: boolean;
@@ -116,5 +139,17 @@ export const api = {
     call<Version>("POST", `/projects/${project}/versions`, b),
   approve: (id: string, acknowledged: string[]) => call<Version>("POST", `/versions/${id}/approve`, { acknowledged }),
   reprice: (id: string) => call<Version>("POST", `/versions/${id}/reprice`),
+  execution: (version: string) => call<Execution>("GET", `/versions/${version}/execution`),
+  buy: (version: string, b: { item_key: string; packs: number; pack_size: number; pack_price: number; source: string; day: string; save_price: boolean }) =>
+    call<Purchase>("POST", `/versions/${version}/purchases`, b),
+  deletePurchase: (id: string) => call<void>("DELETE", `/purchases/${id}`),
+  addExpense: (project: string, b: Omit<Expense, "id">) => call<Expense>("POST", `/projects/${project}/expenses`, b),
+  deleteExpense: (id: string) => call<void>("DELETE", `/expenses/${id}`),
+  addTask: (project: string, t: TaskInput) => call<Task>("POST", `/projects/${project}/tasks`, t),
+  saveTask: (id: string, t: TaskInput) => call<Task>("PUT", `/tasks/${id}`, t),
+  deleteTask: (id: string) => call<void>("DELETE", `/tasks/${id}`),
+  orderTasks: (project: string, ids: string[]) => call<void>("PUT", `/projects/${project}/tasks/order`, { ids }),
+  markCut: (version: string, b: { material_key: string; sheet_no: number }) => call<void>("POST", `/versions/${version}/cuts`, b),
+  undoCut: (id: string) => call<void>("DELETE", `/cuts/${id}`),
   compare: (a: string, b: string) => call<Comparison>("GET", `/versions/${a}/compare/${b}`),
 };

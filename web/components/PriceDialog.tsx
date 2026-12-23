@@ -1,12 +1,8 @@
 "use client";
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { today } from "@/lib/design";
 import { Button, Dialog, Field, input, Notice, Num, Pick, useAction } from "./ui";
-
-const today = () => {
-  const d = new Date();
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
 
 export function PriceDialog({ itemKey, name, unit, onClose, onSaved }: {
   itemKey: string; name: string; unit?: string; onClose: () => void; onSaved: () => void;

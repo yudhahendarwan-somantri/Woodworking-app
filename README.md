@@ -14,6 +14,12 @@ Di sistem lain: `uv run woodcraft`, lalu buka http://127.0.0.1:8321.
 Data ada di `~/WoodcraftStudio/woodcraft.db`; ganti lokasinya lewat variabel `WOODCRAFT_DB`. Untuk mencadangkan,
 tutup aplikasi lalu salin file itu.
 
+## Memperbarui
+
+Tutup aplikasi, ganti folder aplikasinya dengan unduhan terbaru, lalu jalankan seperti biasa. Data tidak ada di folder
+aplikasi, jadi tidak ikut terganti. Bila susunan database berubah, salinan `woodcraft-cadangan-<waktu>.db` dibuat di
+folder data sebelum database diperbarui.
+
 Server tidak punya login dan hanya mendengarkan di 127.0.0.1. Jangan membukanya ke jaringan sebelum ada login.
 
 ## Susunan
@@ -22,6 +28,7 @@ Server tidak punya login dan hanya mendengarkan di 127.0.0.1. Jangan membukanya 
 | --- | --- |
 | `woodcraft/engine` | Hitungan murni: template, validasi, cutting, BOM, biaya. Tidak mengenal database atau AI. |
 | `woodcraft/service.py` | Versi desain, persetujuan, perbandingan revisi. |
+| `woodcraft/progress.py` | Pembelian, lembar yang sudah dipotong, tahapan, biaya aktual. |
 | `woodcraft/api.py`, `db.py`, `migrations` | API HTTP dan skema data. |
 | `woodcraft/documents` | PDF dan Excel. |
 | `web` | Sumber tampilan (Next.js, Three.js). Hasil build-nya ada di `woodcraft/static`. |
@@ -32,6 +39,8 @@ Server tidak punya login dan hanya mendengarkan di 127.0.0.1. Jangan membukanya 
 - Setiap pola potong diperiksa ulang oleh `cutting.verify`, yang tidak memakai struktur milik optimizer.
 - Label "terbukti minimum" hanya muncul bila jumlah lembar sama dengan batas bawah atau dibuktikan oleh solver.
 - Versi yang disetujui dikunci oleh trigger database, termasuk PDF dan Excel-nya.
+- Revisi hanya memakai ulang panel yang sudah dipotong bila material, ukuran, dan arah seratnya sama.
+- Database dari v0.1.0 (`tests/data`) terbuka dengan isi yang sama setelah migrasi, dan cadangannya dibuat.
 - Harga yang kosong dilaporkan kosong, tidak ditebak.
 
 ## Mengembangkan
